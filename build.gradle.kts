@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "io.github.saltlyrics"
-version = "0.1.9"
+version = "0.2.1"
 
 java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(25))
@@ -30,6 +30,7 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
     systemProperty("file.encoding", "UTF-8")
+    providers.systemProperty("saltlyrics.hostArchive").orNull?.let { systemProperty("saltlyrics.hostArchive", it) }
 }
 
 tasks.processResources {

@@ -1,7 +1,9 @@
 package io.github.saltlyrics.plugin;
 
 import androidx.compose.runtime.Composer;
+import androidx.compose.runtime.State;
 import androidx.compose.ui.Modifier;
+import androidx.compose.ui.graphics.painter.Painter;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
 import kotlin.jvm.functions.Function1;
@@ -40,7 +42,8 @@ class HostMenuAccessTest {
 
     @Test
     void nativeScopeKeepsTheSuppliedActionEnabledStateAndHostLabelRenderer() throws Exception {
-        var access = HostMenuAccess.bind(new HostMenuAccess.Target(FakeUi.class.getName(), "popup", "unused"),
+        var access = HostMenuAccess.bind(new HostMenuAccess.Target(FakeUi.class.getName(), "popup",
+                        FakePlayerMenu.class.getName()),
                 getClass().getClassLoader(), () -> true);
         FakeScope scope = new FakeScope();
         int[] clicked = {0};
@@ -48,7 +51,9 @@ class HostMenuAccessTest {
         assertTrue(scope.enabled);
         scope.content.invoke(null, 0);
         assertEquals("切换为译文在上", FakeUi.title);
-        assertEquals(6, FakeUi.defaults, "Only native modifier/icon defaults should be used");
+        assertEquals(2, FakeUi.defaults, "Use the native modifier and supply the order icon explicitly");
+        assertNotNull(FakeUi.icon, "The menu must fill the icon slot beside its title");
+        assertSame(access.icon, FakeUi.icon);
         assertTrue(FakeUi.enabled);
         scope.click.invoke();
         assertEquals(1, clicked[0]);
@@ -57,6 +62,21 @@ class HostMenuAccessTest {
         assertFalse(scope.enabled);
         scope.content.invoke(null, 0);
         assertFalse(FakeUi.enabled);
+    }
+
+    @Test
+    void missingNativeIconKeepsTheWorkingTextToggle() throws Exception {
+        var access = HostMenuAccess.bind(new HostMenuAccess.Target(FakeUi.class.getName(), "popup",
+                        FakeUi.class.getName()), getClass().getClassLoader(), () -> true);
+        FakeScope scope = new FakeScope();
+        int[] clicked = {0};
+        access.append(scope, "切换为译文在上", true, () -> clicked[0]++);
+        scope.content.invoke(null, 0);
+        assertEquals("切换为译文在上", FakeUi.title);
+        assertNull(FakeUi.icon);
+        assertEquals(6, FakeUi.defaults);
+        scope.click.invoke();
+        assertEquals(1, clicked[0]);
     }
 
     @Test
@@ -164,8 +184,13 @@ class HostMenuAccessTest {
             assertNotNull(archive.getJarEntry(target.inClass().replace('.', '/') + ".class"));
             assertNotNull(access.scopeType);
             assertNotNull(access.builder);
+            assertNotNull(access.icon, "The installed host must support the native order icon");
             assertHostAcceptsBuilder(archive, loader, access);
-            assertNativeBuilderKeepsExistingItemsAndAcceptsTheToggle(loader, access);
+            if (access.builder.dismiss() == null) {
+                assertSaltUiBuilderKeepsExistingItemsAndAcceptsTheToggle(loader, access);
+            } else {
+                assertNativeBuilderKeepsExistingItemsAndAcceptsTheToggle(loader, access);
+            }
             try (PluginClassLoader pluginLoader = new PluginClassLoader(new DefaultPluginManager(plugins),
                     new DefaultPluginDescriptor("test.menu", "", "unused", "1.0.0", "*", "", ""), loader)) {
                 pluginLoader.addURL(HostMenuAccess.class.getProtectionDomain().getCodeSource().getLocation());
@@ -173,7 +198,11 @@ class HostMenuAccessTest {
                 assertSame(pluginLoader, isolated.getClassLoader());
                 Method discover = isolated.getDeclaredMethod("discover", ClassLoader.class);
                 discover.setAccessible(true);
-                assertNotNull(discover.invoke(null, pluginLoader), "Discovery must also work inside a real plugin loader");
+                Object isolatedAccess = discover.invoke(null, pluginLoader);
+                assertNotNull(isolatedAccess, "Discovery must also work inside a real plugin loader");
+                var icon = isolated.getDeclaredField("icon");
+                icon.setAccessible(true);
+                assertNotNull(icon.get(isolatedAccess), "The icon must bind through PF4J isolation too");
             }
         }
     }
@@ -204,6 +233,47 @@ class HostMenuAccessTest {
         Method expanded = Arrays.stream(popupType.getDeclaredMethods()).filter(method ->
                 method.getParameterCount() == 0 && method.getReturnType() == boolean.class).findFirst().orElseThrow();
         assertEquals(false, expanded.invoke(popup));
+    }
+
+    private static void assertSaltUiBuilderKeepsExistingItemsAndAcceptsTheToggle(ClassLoader loader,
+                                                                               HostMenuAccess access) throws Exception {
+        // PopupMenuScope is sealed. Build actual SaltUI entries instead of mocking the scope.
+        Class<?> scopeKt = Class.forName("com.moriafly.salt.ui.popup.PopupMenuScopeKt", false, loader);
+        Method buildEntries = scopeKt.getMethod("buildMenuEntries", Function1.class);
+        Method builder = access.builder.method();
+        Object[] arguments = new Object[builder.getParameterCount()];
+        int scopeIndex = access.builder.scopeIndex();
+        int stateIndex = Arrays.asList(builder.getParameterTypes()).indexOf(State.class);
+        assertTrue(stateIndex >= 0, "The actual playback menu can build with no active audio engine state");
+        arguments[stateIndex] = (State<Object>) () -> null;
+        var clicked = new AtomicInteger();
+        List<?> original = (List<?>) buildEntries.invoke(null, (Function1<Object, Unit>) scope -> {
+            arguments[scopeIndex] = scope;
+            assertDoesNotThrow(() -> builder.invoke(null, arguments));
+            return Unit.INSTANCE;
+        });
+        List<?> updated = (List<?>) buildEntries.invoke(null, (Function1<Object, Unit>) scope -> {
+            arguments[scopeIndex] = scope;
+            assertDoesNotThrow(() -> {
+                builder.invoke(null, arguments);
+                access.append(scope, "切换为译文在上", true, clicked::incrementAndGet);
+            });
+            return Unit.INSTANCE;
+        });
+        assertTrue(original.size() >= 3, "The actual host builder should populate its existing menu");
+        assertEquals(original.size() + 1, updated.size());
+        assertEquals(original.stream().map(Object::getClass).toList(),
+                updated.subList(0, original.size()).stream().map(Object::getClass).toList());
+
+        Object toggle = updated.getLast();
+        Class<?> action = Class.forName("com.moriafly.salt.ui.popup.MenuEntry$Action", false, loader);
+        assertInstanceOf(action, toggle);
+        assertInstanceOf(Function2.class, action.getMethod("getText").invoke(toggle));
+        assertNotNull(action.getMethod("getLeadingIcon").invoke(toggle));
+        assertEquals(true, action.getMethod("getEnabled").invoke(toggle));
+        assertEquals(true, action.getMethod("getCloseOnClick").invoke(toggle));
+        ((Function0<?>) action.getMethod("getOnClick").invoke(toggle)).invoke();
+        assertEquals(1, clicked.get());
     }
 
     private static void assertHostAcceptsBuilder(JarFile archive, ClassLoader loader,
@@ -249,6 +319,9 @@ class HostMenuAccessTest {
         static void draw() {
             FakeUi.popup(null, null, scope -> build(new FakePopupState(), scope), null, 0, 2);
         }
+        private static void drawIcon(Composer composer) {
+            FakeUi.drawIcon(null, null, null, 0L, composer, 0, 14);
+        }
         private static Unit build(FakePopupState state, FakeScope scope) {
             scope.item(() -> Unit.INSTANCE, true, (composer, changed) -> Unit.INSTANCE);
             return Unit.INSTANCE;
@@ -280,6 +353,7 @@ class HostMenuAccessTest {
 
     static final class FakeUi {
         static String title;
+        static Function2<?, ?, ?> icon;
         static boolean enabled;
         static int defaults;
         public static void popup(Function0<Unit> dismiss, Function2<? super Composer, ? super Integer, Unit> header,
@@ -287,9 +361,12 @@ class HostMenuAccessTest {
         public static void label(String title, Modifier modifier, Function2<?, ?, ?> icon, boolean enabled,
                                  Composer composer, int changed, int defaults) {
             FakeUi.title = title;
+            FakeUi.icon = icon;
             FakeUi.enabled = enabled;
             FakeUi.defaults = defaults;
         }
+        public static void drawIcon(Painter painter, String description, Modifier modifier, long tint,
+                                    Composer composer, int changed, int defaults) {}
     }
 
     static final class FakeController {

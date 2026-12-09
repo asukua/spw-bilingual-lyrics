@@ -2,14 +2,14 @@
 
 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3822500887) · [下载插件](https://github.com/asukua/spw-bilingual-lyrics/releases/latest) · [源码](https://github.com/asukua/spw-bilingual-lyrics) · MIT 开源
 
-这个插件可以调整椒盐音乐桌面版里的双语歌词顺序。想把原文放在上面，还是先看译文，都可以在模组配置里选。
+切换椒盐音乐双语歌词的原文和译文顺序。
 
 ## 安装与使用
 
 1. 从[发布页](https://github.com/asukua/spw-bilingual-lyrics/releases/latest)下载 `.spmod`，在椒盐音乐「创意工坊 → 模组管理」中导入并启用。
-2. 在播放页「…」菜单切换原文或译文在上；也可在模组配置中调整歌词来源、识别方式和输出顺序。
+2. 在播放页「…」菜单选择原文或译文在上。歌词来源、识别方式和默认顺序可在模组配置中调整。
 
-菜单切换需要「修改应用行为」权限，不需要曲库读取权限。该功能以实际接口判断兼容性，验证目标为 Steam 版 1.19.0 和 1.19.2；实际窗口效果仍需验收，接口不兼容时仍可使用配置页。
+已适配 Steam 版 1.20.0 EA。菜单切换需要「修改应用行为」权限，无需读取曲库。若宿主菜单不兼容，仍可通过模组配置切换顺序。
 
 ## 支持范围
 
